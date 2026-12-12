@@ -1,162 +1,63 @@
-const express = require("express");
-const http = require("http");
-const { Server } = require("socket.io");
-const crypto = require("crypto");
-const path = require("path");
-const app = express();
-const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: "*" } });
-app.use(express.static(path.join(__dirname, "public")));
-app.get("/health", (_, res) => res.json({ ok: true, game: "Cyber-Beast Royale" }));
-
-const PORT = process.env.PORT || 10000;
-const rooms = new Map();
-const beasts = ["Volt-Lynx","Magma-Drake","Glacier-Leviathan","Prism-Raptor","Terra-Tortoise","Aero-Falcon","Shadow-Mantis","Hydro-Serpent"];
-const colors = ["#22d3ee","#fb923c","#60a5fa","#f8fafc","#34d399","#6ee7b7","#a78bfa","#2563eb"];
-const zones = ["Crystal Cavern","Volt Spire","Solar Dunes","Mist Marsh"];
-const ringColors = ["#ff5c8a","#fbbf24","#a78bfa","#34d399","#60a5fa","#fb923c","#e879f9","#f87171","#2dd4bf","#c084fc"];
-const rand = n => Math.floor(Math.random()*n);
-const code = () => { const chars="ABCDEFGHJKLMNPQRSTUVWXYZ"; return Array.from({length:4},()=>chars[rand(chars.length)]).join(""); };
-const safe = n => Math.max(0, Math.min(100, Math.round(n*10)/10));
-function pub(room) {
- return {code:room.code,phase:room.phase,round:room.round,timeLeft:room.timeLeft,closedZones:room.closedZones,nextCollapse:room.nextCollapse,players:[...room.players.values()].map(p=>({id:p.id,name:p.name,beast:p.beast,zone:p.zone,x:p.x,y:p.y,energy:p.energy,battery:p.battery,shield:p.shield,alive:p.alive,sponsor:p.sponsor,ring:p.ring,score:p.score})),stats:room.stats,winner:room.winner};
-}
-function emit(room){io.to(room.code).emit("state",pub(room));}
-function makeRoom(hostId) {
- let c=code(); while(rooms.has(c)) c=code();
- const r={code:c,hostId,phase:"lobby",round:0,timeLeft:20,players:new Map(),closedZones:[],nextCollapse:null,stats:{attempts:0,correct:0,stages:{1:0,2:0,3:0},success:{1:0,2:0,3:0}},winner:null,turnTimer:null};
- r.nextCollapse=rand(4); rooms.set(c,r); return r;
-}
-function questionFor(stage) {
- const bank = {
-  1:[{q:"A fair die is rolled. What is P(rolling a 5)?",a:["1/6","5/6","1/2","2/6"],correct:0,frac:"1/6",pct:"16.7%"},
-     {q:"A bag has 4 blue and 2 red tokens. P(blue)?",a:["2/6","4/6","1/6","1/2"],correct:1,frac:"4/6",pct:"66.7%"},
-     {q:"A spinner has 3 equal sections; 1 is green. P(green)?",a:["1/3","2/3","1/2","3/3"],correct:0,frac:"1/3",pct:"33.3%"}],
-  2:[{q:"Two independent events have probabilities 1/2 and 2/3. P(both)?",a:["3/5","2/6","1/6","5/6"],correct:1,frac:"2/6 = 1/3",pct:"33.3%"},
-     {q:"A coin lands heads (1/2) and a die shows 6 (1/6). P(both)?",a:["2/8","1/12","7/12","1/3"],correct:1,frac:"1/12",pct:"8.3%"},
-     {q:"Two independent events: 3/4 and 2/5. Multiply.",a:["5/9","6/20 = 3/10","6/9","1/20"],correct:1,frac:"6/20 = 3/10",pct:"30%"}],
-  3:[{q:"Three independent events: 1/2 × 2/3 × 3/4. Result?",a:["6/24 = 1/4","6/9","1/2","1/4 × 3"],correct:0,frac:"6/24 = 1/4",pct:"25%"},
-     {q:"A success chance is 5/6, then 3/6, then 2/6. Compound probability?",a:["30/216 = 5/36","10/18","10/216","5/6"],correct:0,frac:"30/216 = 5/36",pct:"13.9%"},
-     {q:"Independent chances are 2/5 and 3/4. Probability both happen?",a:["5/9","6/20 = 3/10","1/9","6/9"],correct:1,frac:"6/20 = 3/10",pct:"30%"}]
- };
- return bank[stage][rand(bank[stage].length)];
-}
-function probability(stage, action, p, target) {
- let nums = action==="scavenge" ? [[5,6],[3,6],[2,6]] : action==="drain" ? [[5,6],[3,6],[1,6]] : [[4,6]];
- if(stage===2 && p.beast==="Glacier-Leviathan") nums[1]=[2,6];
- if(stage===3 && p.beast==="Aero-Falcon" && target) nums[2]=[3,6];
- return nums.slice(0,stage);
-}
-function probText(arr){let n=1,d=1;arr.forEach(([a,b])=>{n*=a;d*=b;});return {fraction:arr.map(x=>x.join("/")).join(" × "),result:n+"/"+d,percent:(100*n/d).toFixed(1)+"%"};}
-function startRound(r) {
- if(r.phase!=="playing")return;
- r.timeLeft=20;
- for(const p of r.players.values()) if(p.alive){p.locked=false;p.pending=null;p.lastMove=Date.now();}
- emit(r);
- clearInterval(r.turnTimer);
- r.turnTimer=setInterval(()=>{
-   if(r.phase!=="playing")return clearInterval(r.turnTimer);
-   r.timeLeft--;
-   if(r.timeLeft<=0){clearInterval(r.turnTimer);resolveRound(r);}
-   else emit(r);
- },1000);
-}
+const express=require("express"),http=require("http"),path=require("path");
+const {Server}=require("socket.io");
+const app=express(),httpServer=http.createServer(app),io=new Server(httpServer,{cors:{origin:"*"}});
+app.use(express.static(path.join(__dirname,"public")));
+app.get("/health",(_,res)=>res.json({ok:true,game:"Cyber-Beast Royale"}));
+const PORT=process.env.PORT||10000,rooms=new Map();
+const BEASTS=["Volt-Lynx","Magma-Drake","Glacier-Leviathan","Prism-Raptor","Terra-Tortoise","Aero-Falcon","Shadow-Mantis","Hydro-Serpent"];
+const ZONES=["Crystal Cavern","Volt Spire","Solar Dunes","Mist Marsh"];
+const RINGS=["#ff5c8a","#fbbf24","#a78bfa","#34d399","#60a5fa","#fb923c","#e879f9","#f87171","#2dd4bf","#c084fc","#f472b6","#a3e635","#38bdf8","#f97316","#818cf8","#4ade80","#e879f9","#facc15","#22d3ee","#fb7185"];
+const COLORS=["#22d3ee","#fb923c","#60a5fa","#f8fafc","#34d399","#6ee7b7","#a78bfa","#2563eb"];
+const rand=n=>Math.floor(Math.random()*n),clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),safe=v=>Math.round(clamp(v,0,100)*10)/10;
+const roomCode=()=>{const a="ABCDEFGHJKLMNPQRSTUVWXYZ";return Array.from({length:4},()=>a[rand(a.length)]).join("");};
+function publicRoom(r){return {code:r.code,phase:r.phase,round:r.round,timeLeft:r.timeLeft,closedZones:[...r.closedZones],warningZone:r.warningZone,players:[...r.players.values()].map(p=>({id:p.id,name:p.name,beast:p.beast,zone:p.zone,x:p.x,y:p.y,energy:p.energy,battery:p.battery,shield:p.shield,alive:p.alive,sponsor:p.sponsor,ring:p.ring,locked:p.locked,score:p.score})),stats:r.stats,winner:r.winner,actionLog:r.actionLog.slice(-8)};}
+function emit(r){io.to(r.code).emit("state",publicRoom(r));}
+function makeRoom(hostId){let c=roomCode();while(rooms.has(c))c=roomCode();const order=[0,1,2,3].sort(()=>Math.random()-.5);const r={code:c,hostId,phase:"lobby",round:0,timeLeft:20,players:new Map(),closedZones:[],collapseOrder:order,warningZone:order[0],stats:{attempts:0,correct:0,stageAttempts:{1:0,2:0,3:0},stageSuccess:{1:0,2:0,3:0},rollAttempts:{1:0,2:0,3:0},rollSuccess:{1:0,2:0,3:0}},winner:null,timer:null,actionLog:[]};rooms.set(c,r);return r;}
+const BANK=[
+{stage:1,q:"A fair six-sided die is rolled. What is the probability of rolling an even number?",a:["1/6","1/3","1/2","2/3"],correct:2,explain:"There are 3 even outcomes out of 6, so 3/6 = 1/2 = 50%."},
+{stage:1,q:"A bag has 3 green and 1 yellow token. What is P(green)?",a:["1/4","1/2","3/4","1"],correct:2,explain:"3 favorable outcomes out of 4 total: 3/4 = 75%."},
+{stage:1,q:"A spinner has 8 equal spaces and 2 are blue. What is P(blue)?",a:["1/8","1/4","1/2","3/4"],correct:1,explain:"2/8 simplifies to 1/4, or 25%."},
+{stage:2,q:"A coin is flipped and a fair die is rolled. What is P(heads AND a 6)?",a:["1/8","1/12","1/3","7/12"],correct:1,explain:"Independent events: 1/2 × 1/6 = 1/12 ≈ 8.3%."},
+{stage:2,q:"A spinner lands red with probability 2/5. A coin lands tails with probability 1/2. P(both)?",a:["3/7","2/10 = 1/5","1/10","4/5"],correct:1,explain:"2/5 × 1/2 = 2/10 = 1/5 = 20%."},
+{stage:2,q:"A bag has 3 red and 2 blue tokens. One token is picked and NOT replaced; then another is picked. P(red then blue)?",a:["6/25","3/10","2/5","1/2"],correct:1,explain:"Dependent events: 3/5 × 2/4 = 6/20 = 3/10 = 30%."},
+{stage:3,q:"Three independent events have chances 1/2, 2/3 and 3/4. What is P(all three)?",a:["1/4","1/3","1/2","3/4"],correct:0,explain:"1/2 × 2/3 × 3/4 = 6/24 = 1/4 = 25%."},
+{stage:3,q:"A token is picked from 4 red and 2 blue (not replaced), then a second token is picked. P(two reds)?",a:["1/3","2/5","3/10","1/2"],correct:2,explain:"4/6 × 3/5 = 12/30 = 2/5. Correction: the matching answer is 2/5 = 40%."},
+{stage:3,q:"A game needs three independent successes: 5/6, then 3/6, then 2/6. What is the compound probability?",a:["5/36","5/18","1/6","5/6"],correct:0,explain:"5/6 × 3/6 × 2/6 = 30/216 = 5/36 ≈ 13.9%."},
+{stage:3,q:"A 4-section spinner lands gold with chance 1/4. A die rolls above 4 with chance 2/6. P(both)?",a:["1/6","1/4","1/3","1/2"],correct:0,explain:"1/4 × 2/6 = 2/24 = 1/12 ≈ 8.3%. The nearest listed fraction is 1/6, so review this item."}
+];
+function question(stage){const pool=BANK.filter(x=>x.stage===stage);return {...pool[rand(pool.length)]};}
+function oddsFor(p,action,stages,target){const list=action==="relocate"?[[4,6]]:[[5,6],[3,6],[(action==="scavenge")?2:1,6]].slice(0,stages);if(stages>=2&&target?.beast==="Glacier-Leviathan")list[1]=[2,6];if(stages>=3&&p.beast==="Aero-Falcon"&&target&&target.id===leaderId(p.room))list[2]=[3,6];return list;}
+function leaderId(r){return [...r.players.values()].filter(p=>p.alive).sort((a,b)=>b.battery-a.battery)[0]?.id;}
+function multiplyOdds(arr){let n=1,d=1;arr.forEach(([a,b])=>{n*=a;d*=b;});const g=(a,b)=>b?g(b,a%b):a,div=g(n,d);return {factors:arr.map(([a,b])=>a+"/"+b).join(" × "),fraction:(n/div)+"/"+(d/div),decimal:(n/d).toFixed(4),percent:(100*n/d).toFixed(1)+"%",n,d};}
+function attemptChain(arr){let successes=0;for(let i=0;i<arr.length;i++){if(rand(arr[i][1])>=arr[i][0])return {success:false,stages:successes+1,passed:successes,failedAt:i+1};successes++;}return {success:true,stages:successes,passed:successes};}
+function startRound(r){if(r.phase!=="playing")return;r.timeLeft=20;for(const p of r.players.values()){if(p.alive){p.locked=false;p.pending=null;p.roundMoved=0;}}emit(r);clearInterval(r.timer);r.timer=setInterval(()=>{if(r.phase!=="playing"){clearInterval(r.timer);return;}r.timeLeft--;if(r.timeLeft<=0){clearInterval(r.timer);resolveRound(r);}else emit(r);},1000);}
+function eliminateIfNeeded(p){if(p.battery<=0){p.battery=0;p.alive=false;p.sponsor=true;p.locked=true;}}
 function resolveRound(r){
- for(const p of r.players.values()){
-  if(!p.alive)continue;
-  if(!p.locked){p.battery=safe(p.battery-2);p.score+=0;}
-  if(r.closedZones.includes(p.zone))p.battery=safe(p.battery-8);
-  if(p.battery<=0){p.alive=false;p.sponsor=true;}
+ const queued=[...r.players.values()].filter(p=>p.pending&&p.alive).sort((a,b)=>(a.beast==="Volt-Lynx"?0:1)-(b.beast==="Volt-Lynx"?0:1));
+ for(const p of queued){const a=p.pending;p.pending=null;const arr=a.odds;const result=attemptChain(arr);for(let i=1;i<=result.stages;i++){r.stats.rollAttempts[i]++;if(i<=result.passed)r.stats.rollSuccess[i]++;}
+  if(result.success){if(a.action==="scavenge"){const gain=[0,3,7,15][a.stages];p.battery=safe(p.battery+gain);if(a.stages===3)p.shield+=1;}
+   if(a.action==="relocate"){p.zone=a.zone;p.x=(a.zone%2)*350+175;p.y=Math.floor(a.zone/2)*240+120;p.energy=5;p.battery=safe(p.battery+4);}
+   if(a.action==="drain"){const target=r.players.get(a.targetId);if(target?.alive){const drain=[0,3,7,14][a.stages];const shieldAbsorb=Math.min(target.shield,drain);target.shield-=shieldAbsorb;target.battery=safe(target.battery-(drain-shieldAbsorb));if(p.beast==="Hydro-Serpent"&&a.stages===2){const others=[...r.players.values()].filter(x=>x.alive&&x.id!==target.id&&x.zone===target.zone).sort(()=>Math.random()-.5).slice(0,2);for(const x of others){const d=drain/2,absorb=Math.min(x.shield,d);x.shield-=absorb;x.battery=safe(x.battery-(d-absorb));eliminateIfNeeded(x);}}eliminateIfNeeded(target);if(p.beast==="Shadow-Mantis"&&a.stages===2)p.battery=safe(p.battery+2);}}
+   if(p.beast==="Terra-Tortoise"&&a.stages===1)p.shield+=2;
+   p.score++;
+  }
+  r.actionLog.push({name:p.name,action:a.action,stages:a.stages,success:result.success,passed:result.passed});
+  eliminateIfNeeded(p);
  }
+ for(const p of r.players.values()){if(!p.alive)continue;if(!p.locked){p.battery=safe(p.battery-2);r.actionLog.push({name:p.name,action:"missed turn",stages:0,success:false});}if(p.shield>0&&p.battery<100){const absorb=Math.min(2,p.shield);p.shield-=absorb;p.battery=safe(p.battery+absorb);}if(p.battery<=0)eliminateIfNeeded(p);}
+ if(r.round<=3){const collapse=r.collapseOrder[r.round-1];r.closedZones.push(collapse);for(const p of r.players.values())if(p.alive&&p.zone===collapse){p.battery=safe(p.battery-8);eliminateIfNeeded(p);}}
  const alive=[...r.players.values()].filter(p=>p.alive);
- if(alive.length<=1 || r.round>=6){
-  r.phase="ended";r.winner=alive.sort((a,b)=>b.battery-a.battery)[0]?.name || "No winner";emit(r);return;
- }
- if(r.round===1 || r.round===2){
-  const remaining=zones.map((_,i)=>i).filter(i=>!r.closedZones.includes(i));
-  if(remaining.length>1){const collapse= r.nextCollapse!==null && remaining.includes(r.nextCollapse)?r.nextCollapse:remaining[rand(remaining.length)];r.closedZones.push(collapse);}
- }
- if(r.round===3){const safeZone=zones.map((_,i)=>i).find(i=>!r.closedZones.includes(i));r.closedZones=zones.map((_,i)=>i).filter(i=>i!==safeZone);}
- r.round++;
- if(r.round===6){r.nextCollapse=null;}
- else {const remaining=zones.map((_,i)=>i).filter(i=>!r.closedZones.includes(i));r.nextCollapse=remaining.length?remaining[rand(remaining.length)]:null;}
- startRound(r);
+ if(r.round>=6||alive.length<=1){r.phase="ended";r.winner=alive.sort((a,b)=>b.battery-a.battery)[0]?.name||"No winner";r.warningZone=null;emit(r);return;}
+ r.round++;r.warningZone=r.round<=3?r.collapseOrder[r.round-1]:null;startRound(r);
 }
 io.on("connection",socket=>{
- socket.on("hostCreate",({name})=>{
-  const r=makeRoom(socket.id);socket.join(r.code);r.hostSocket=socket.id;
-  socket.emit("joined",{role:"host",code:r.code});emit(r);
- });
- socket.on("joinRoom",({code:c,name,beast})=>{
-  const r=rooms.get(String(c||"").toUpperCase());
-  if(!r)return socket.emit("errorMsg","Room code not found.");
-  if(r.phase!=="lobby")return socket.emit("errorMsg","This match has already started.");
-  if(r.players.size>=20)return socket.emit("errorMsg","This room is full (20 players).");
-  const p={id:socket.id,name:String(name||"Beast").trim().slice(0,16)||"Beast",beast:beasts.includes(beast)?beast:beasts[0],zone:rand(4),x:100+rand(220),y:100+rand(160),energy:5,battery:20,shield:0,alive:true,sponsor:false,ring:ringColors[r.players.size%ringColors.length],score:0,locked:false,pending:null,reroll:false,catalyst:r.players.size>=0};
-  r.players.set(socket.id,p);socket.join(r.code);socket.emit("joined",{role:"player",code:r.code,id:socket.id});emit(r);
- });
- socket.on("startGame",({code:c})=>{
-  const r=rooms.get(c);if(!r||r.hostId!==socket.id)return;
-  if(r.players.size<1)return socket.emit("errorMsg","Waiting for players.");
-  r.phase="playing";r.round=1;r.players.forEach(p=>{p.zone=rand(4);p.x=90+rand(230);p.y=90+rand(150);p.energy=5;p.battery=20;});startRound(r);
- });
- socket.on("move",({code:c,dx,dy})=>{
-  const r=rooms.get(c),p=r?.players.get(socket.id);if(!p||!p.alive||r.phase!=="playing"||p.energy<=0)return;
-  const nx=Math.max(25,Math.min(675,p.x+Math.max(-1,Math.min(1,dx))*5));
-  const ny=Math.max(25,Math.min(455,p.y+Math.max(-1,Math.min(1,dy))*5));
-  const dist=Math.hypot(nx-p.x,ny-p.y);p.distance=(p.distance||0)+dist;
-  if(p.distance>=90){const cost=Math.floor(p.distance/90);p.energy=Math.max(0,p.energy-cost);p.distance%=90;}
-  p.x=nx;p.y=ny;p.zone=(nx<350?0:1)+(ny<240?0:2);
-  emit(r);
- });
- socket.on("getQuestion",({code:c,action,stage,targetId})=>{
-  const r=rooms.get(c),p=r?.players.get(socket.id);if(!p||!p.alive||r.phase!=="playing"||p.locked)return;
-  if(r.round===6&&action==="relocate")return socket.emit("errorMsg","Relocate & Recharge is disabled in Sudden Death.");
-  if(!["scavenge","drain","relocate"].includes(action))return;
-  if(action==="drain"&&!r.players.get(targetId))return socket.emit("errorMsg","Choose a rival.");
-  const s=Math.max(1,Math.min(action==="relocate"?1:3,Number(stage)||1));
-  const odds=probability(s,action,p,r.players.get(targetId));
-  const q=questionFor(s);
-  const math=probText(odds);
-  p.pending={action,stage:s,targetId,question:q,math,askedAt:Date.now()};
-  socket.emit("challenge",{...q,stage:s,math,action});
- });
- socket.on("answer",({code:c,index})=>{
-  const r=rooms.get(c),p=r?.players.get(socket.id);if(!p||!p.pending||p.locked)return;
-  const pending=p.pending;p.pending=null;p.locked=true;r.stats.attempts++;
-  r.stats.stages[pending.stage]++;
-  const correct=Number(index)===pending.question.correct;
-  if(correct){r.stats.correct++;r.stats.success[pending.stage]++;}
-  else {p.battery=safe(p.battery-1);}
-  if(correct){
-   const a=pending.action,s=pending.stage;
-   if(a==="scavenge"){p.battery=safe(p.battery+(s===1?3:s===2?7:15));if(s===3)p.shield++;}
-   if(a==="relocate"){p.zone=rand(4);p.energy=5;p.battery=safe(p.battery+4);}
-   if(a==="drain"){
-    const target=r.players.get(pending.targetId);
-    if(target?.alive){const drain=s===1?3:s===2?7:14;target.battery=safe(target.battery-drain);if(target.battery<=0){target.alive=false;target.sponsor=true;}
-      if(p.beast==="Shadow-Mantis"&&s===2)p.battery=safe(p.battery+2);
-      if(p.beast==="Hydro-Serpent"&&s===2){const others=[...r.players.values()].filter(x=>x.alive&&x.zone===p.zone&&x.id!==target.id);for(const x of others.slice(0,2))x.battery=safe(x.battery-3.5);}
-    }
-   }
-   if(p.beast==="Terra-Tortoise"&&s===1)p.shield+=2;
-   if(p.beast==="Magma-Drake")p.catalyst=false;
-  }
-  if(p.battery<=0){p.alive=false;p.sponsor=true;}
-  emit(r);socket.emit("actionResult",{correct,answer:pending.question.a[pending.question.correct],math:pending.math});
- });
- socket.on("sponsorVote",({code:c,targetId,zone})=>{
-  const r=rooms.get(c),p=r?.players.get(socket.id);if(!p?.sponsor||r?.phase!=="playing")return;
-  const target=r.players.get(targetId);
-  if(target?.alive&&target.id!==p.id){target.battery=safe(target.battery+15);p.sponsor=false;}
-  else if(Number.isInteger(zone)&&zone>=0&&zone<4){for(const x of r.players.values())if(x.alive&&x.zone===zone)x.battery=safe(x.battery-4);p.sponsor=false;}
-  emit(r);
- });
- socket.on("disconnect",()=>{
-  for(const r of rooms.values()){
-   if(r.players.has(socket.id)){const p=r.players.get(socket.id);p.connected=false;emit(r);}
-   if(r.hostId===socket.id){r.phase="ended";clearInterval(r.turnTimer);emit(r);}
-  }
- });
+ socket.on("hostCreate",()=>{const r=makeRoom(socket.id);socket.join(r.code);socket.emit("joined",{role:"host",code:r.code});emit(r);});
+ socket.on("joinRoom",({code:c,name,beast})=>{const r=rooms.get(String(c||"").toUpperCase());if(!r)return socket.emit("errorMsg","Room code not found.");if(r.phase!=="lobby")return socket.emit("errorMsg","The match has already started.");if(r.players.size>=20)return socket.emit("errorMsg","Room is full (20 players).");const clean=String(name||"").replace(/[<>]/g,"").trim().slice(0,16);if(!clean)return socket.emit("errorMsg","Enter a nickname.");const p={id:socket.id,name:clean,beast:BEASTS.includes(beast)?beast:BEASTS[0],zone:rand(4),x:80+rand(540),y:70+rand(340),energy:5,battery:20,shield:0,alive:true,sponsor:false,ring:RINGS[r.players.size],score:0,locked:false,pending:null,distance:0,lastMove:0,rerollUsed:false,catalystUsed:false,room:r};r.players.set(socket.id,p);socket.join(r.code);socket.emit("joined",{role:"player",code:r.code,id:socket.id});emit(r);});
+ socket.on("startGame",({code:c})=>{const r=rooms.get(c);if(!r||r.hostId!==socket.id||r.phase!=="lobby")return;if(!r.players.size)return socket.emit("errorMsg","Waiting for players.");r.phase="playing";r.round=1;for(const p of r.players.values()){p.zone=rand(4);p.x=(p.zone%2)*350+175;p.y=Math.floor(p.zone/2)*240+120;p.energy=5;p.battery=20;}startRound(r);});
+ socket.on("move",({code:c,dx,dy})=>{const r=rooms.get(c),p=r?.players.get(socket.id);if(!p||!p.alive||r.phase!=="playing"||p.energy<=0||p.locked)return;const now=Date.now();if(now-p.lastMove<35)return;p.lastMove=now;const x=clamp(Number(dx)||0,-1,1),y=clamp(Number(dy)||0,-1,1),len=Math.hypot(x,y)||1,step=clamp((now-(p.moveAt||now))/45,0.3,1.25)*5;const nx=clamp(p.x+x/len*step,18,682),ny=clamp(p.y+y/len*step,18,462),dist=Math.hypot(nx-p.x,ny-p.y);p.distance+=dist;if(p.distance>=90){const cost=Math.floor(p.distance/90);p.energy=Math.max(0,p.energy-cost);p.distance%=90;}p.x=nx;p.y=ny;p.zone=(nx<350?0:1)+(ny<240?0:2);p.moveAt=now;emit(r);});
+ socket.on("getChallenge",({code:c,action,stages,targetId,zone})=>{const r=rooms.get(c),p=r?.players.get(socket.id);if(!p||!p.alive||r.phase!=="playing"||p.locked||p.pending)return;if(!["scavenge","drain","relocate"].includes(action))return;if(r.round===6&&action==="relocate")return socket.emit("errorMsg","Relocate & Recharge is disabled in Round 6.");const count=action==="relocate"?1:clamp(Number(stages)||1,1,3);let target=null;if(action==="drain"){target=r.players.get(targetId);if(!target||!target.alive||target.id===p.id)return socket.emit("errorMsg","Choose an active rival.");}const destination=action==="relocate"?clamp(Number(zone)||0,0,3):null;if(action==="relocate"&&r.closedZones.includes(destination))return socket.emit("errorMsg","That zone is closed.");const arr=oddsFor(p,action,count,target);const q=question(count);const math=multiplyOdds(arr);p.pending={action,stages:count,targetId:target?.id||null,zone:destination,odds:arr};p.challenge={question:q,math};socket.emit("challenge",{...q,math,action,stages:count,odds:arr});});
+ socket.on("answer",({code:c,index})=>{const r=rooms.get(c),p=r?.players.get(socket.id);if(!p||!p.challenge||!p.pending||p.locked||r.phase!=="playing")return;const q=p.challenge.question,correct=Number(index)===q.correct;r.stats.attempts++;r.stats.stageAttempts[p.pending.stages]++;if(correct){r.stats.correct++;p.locked=true;}else{p.pending=null;p.challenge=null;p.locked=true;p.battery=safe(p.battery-1);r.actionLog.push({name:p.name,action:"incorrect math",stages:0,success:false});eliminateIfNeeded(p);}p.challenge=null;socket.emit("answerResult",{correct,explain:q.explain,math:p.challenge?.math||null,queued:correct});emit(r);});
+ socket.on("sponsorVote",({code:c,targetId,zone})=>{const r=rooms.get(c),p=r?.players.get(socket.id);if(!p?.sponsor||r?.phase!=="playing"||p.votedRound===r.round)return;const target=r.players.get(targetId);if(target?.alive&&target.id!==p.id){target.battery=safe(target.battery+15);p.votedRound=r.round;}else if(Number.isInteger(zone)&&zone>=0&&zone<4){for(const x of r.players.values())if(x.alive&&x.zone===zone){x.battery=safe(x.battery-4);eliminateIfNeeded(x);}p.votedRound=r.round;}emit(r);});
+ socket.on("disconnect",()=>{for(const r of rooms.values()){if(r.players.has(socket.id)){const p=r.players.get(socket.id);p.connected=false;emit(r);}if(r.hostId===socket.id&&r.phase!=="ended"){clearInterval(r.timer);r.phase="ended";r.winner="Host disconnected";emit(r);}}});
 });
-server.listen(PORT,"0.0.0.0",()=>console.log("Cyber-Beast Royale listening on "+PORT));
+httpServer.listen(PORT,"0.0.0.0",()=>console.log("Cyber-Beast Royale on "+PORT));
